@@ -1,7 +1,9 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import * as Haptics from 'expo-haptics';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Birthday, ReminderTiming } from '../types/birthday';
+import type { AppUpdateInfo } from './updater';
 
 // Register global notification handler at module load time to guarantee visibility
 try {
@@ -18,6 +20,9 @@ try {
 } catch (e) {
   // Safe fallback if running in non-native environment
 }
+
+const STORAGE_KEY_LAST_UPDATE_NOTIF = '@dinank_last_notified_update_v1';
+const UPDATE_NOTIFY_COOLDOWN_MS = 24 * 60 * 60 * 1000; // Re-notify at most once per 24h for the same version
 
 export class NotificationService {
   private static initialized = false;
@@ -41,6 +46,19 @@ export class NotificationService {
             showBadge: true,
             enableLights: true,
             lightColor: '#000000',
+            lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+            bypassDnd: false,
+          });
+          await Notifications.setNotificationChannelAsync('app-updates', {
+            name: 'App Updates',
+            description: 'Automatic notifications when a new version of Dinank is available',
+            importance: Notifications.AndroidImportance.MAX,
+            sound: 'default',
+            enableVibrate: true,
+            vibrationPattern: [0, 250, 250, 250],
+            showBadge: true,
+            enableLights: true,
+            lightColor: '#0A84FF',
             lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
             bypassDnd: false,
           });
@@ -347,6 +365,87 @@ export class NotificationService {
         },
         trigger: null, // null trigger forces immediate post to OS notification shade
       });
+
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  /**
+   * Send a system notification when a newer Dinank version is discovered, deduplicated per version/24h
+   */
+  static async notifyAppUpdateAvailable(
+    updateInfo: AppUpdateInfo,
+    forceNotify = false
+  ): Promise<boolean> {
+    try {
+      if (!updateInfo || !updateInfo.hasUpdate || updateInfo.checkFailed) {
+        return false;
+      }
+
+      await this.init();
+
+      if (!forceNotify) {
+        try {
+          const raw = await AsyncStorage.getItem(STORAGE_KEY_LAST_UPDATE_NOTIF);
+          if (raw) {
+            const prev = JSON.parse(raw) as { version?: string; timestamp?: number };
+            if (
+              prev?.version === updateInfo.latestVersion &&
+              typeof prev?.timestamp === 'number' &&
+              Date.now() - prev.timestamp < UPDATE_NOTIFY_COOLDOWN_MS
+            ) {
+              return false;
+            }
+          }
+        } catch (e) {}
+      }
+
+      const title = `Dinank v${updateInfo.latestVersion} Update Available`;
+      const body = `Tap to download and install the latest version (currently on v${updateInfo.currentVersion}).`;
+
+      if (Platform.OS === 'web') {
+        if (typeof window !== 'undefined' && 'Notification' in window && window.Notification.permission === 'granted') {
+          new window.Notification(title, { body });
+          await AsyncStorage.setItem(
+            STORAGE_KEY_LAST_UPDATE_NOTIF,
+            JSON.stringify({ version: updateInfo.latestVersion, timestamp: Date.now() })
+          ).catch(() => {});
+          return true;
+        }
+        return false;
+      }
+
+      const { status } = await Notifications.getPermissionsAsync();
+      if (status !== 'granted') {
+        return false;
+      }
+
+      await Notifications.scheduleNotificationAsync({
+        content: {
+          title,
+          body,
+          data: {
+            type: 'app_update',
+            latestVersion: updateInfo.latestVersion,
+            downloadUrl: updateInfo.downloadUrl,
+          },
+          sound: 'default',
+          priority: Notifications.AndroidNotificationPriority.MAX,
+          color: '#0A84FF',
+          badge: 1,
+          autoDismiss: true,
+          sticky: false,
+          ...(Platform.OS === 'android' ? { channelId: 'app-updates' } : {}),
+        },
+        trigger: null,
+      });
+
+      await AsyncStorage.setItem(
+        STORAGE_KEY_LAST_UPDATE_NOTIF,
+        JSON.stringify({ version: updateInfo.latestVersion, timestamp: Date.now() })
+      ).catch(() => {});
 
       return true;
     } catch (error) {

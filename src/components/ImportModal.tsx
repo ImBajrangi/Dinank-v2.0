@@ -84,7 +84,7 @@ const SEGREGATION_OPTIONS: { id: SegregationDimension; label: string; icon: any 
 ];
 
 export const ImportModal: React.FC<ImportModalProps> = ({ visible, onClose }) => {
-  const { colors, isDark, addBirthday, addMultipleBirthdays, customCategories, addCustomCategory } =
+  const { colors, isDark, settings, addBirthday, addMultipleBirthdays, customCategories, addCustomCategory } =
     useBirthdays();
   const { showWarning, showError, showAlert } = useAlert();
 
@@ -592,65 +592,67 @@ export const ImportModal: React.FC<ImportModalProps> = ({ visible, onClose }) =>
     } catch (e) {}
 
     setIsLoading(true);
-    
-    // Prepare items for batch import
-    const batchPayload = itemsToImport.map((item) => ({
-      name: item.name,
-      birthDate: item.birthDate,
-      relationship: targetCategory,
-      phone: item.phone,
-      groupClass: targetCategory === 'student' ? item.groupClass : undefined,
-      section: targetCategory === 'student' ? item.section : undefined,
-      session: targetCategory === 'student' ? item.session : undefined,
-      rollNo: targetCategory === 'student' ? item.rollNo : undefined,
-      parentPhone: item.parentPhone,
-      email: item.email,
-      notes: item.notes,
-      avatarColor: item.avatarColor,
-      reminders: item.reminders || [
-        { id: '1', timing: 'on_day', time: '09:00', enabled: true },
-        { id: '2', timing: 'day_before', time: '09:00', enabled: true },
-      ],
-    }));
+    try {
+      // Prepare items for batch import
+      const batchPayload = itemsToImport.map((item) => ({
+        name: item.name,
+        birthDate: item.birthDate,
+        relationship: targetCategory,
+        phone: item.phone,
+        groupClass: targetCategory === 'student' ? item.groupClass : undefined,
+        section: targetCategory === 'student' ? item.section : undefined,
+        session: targetCategory === 'student' ? item.session : undefined,
+        rollNo: targetCategory === 'student' ? item.rollNo : undefined,
+        parentPhone: item.parentPhone,
+        email: item.email,
+        notes: item.notes,
+        avatarColor: item.avatarColor,
+        reminders: item.reminders || [
+          { id: '1', timing: 'on_day', time: settings.defaultReminderTime || '09:00', enabled: true },
+          { id: '2', timing: 'day_before', time: settings.defaultReminderTime || '09:00', enabled: true },
+        ],
+      }));
 
-    let sourceMeta: { name: string; type: 'sheet' | 'file'; urlOrUri: string } | undefined;
-    if (activeTab === 'sheet') {
-      const sheetUrl = (sheetLinks[0]?.url || newSheetUrlInput).trim();
-      const sheetName = sheetLinks[0]?.label || previewResult.fileNames[0] || 'Google Sheet';
-      if (sheetUrl) {
+      let sourceMeta: { name: string; type: 'sheet' | 'file'; urlOrUri: string } | undefined;
+      if (activeTab === 'sheet') {
+        const sheetUrl = (sheetLinks[0]?.url || newSheetUrlInput).trim();
+        const sheetName = sheetLinks[0]?.label || previewResult.fileNames[0] || 'Google Sheet';
+        if (sheetUrl) {
+          sourceMeta = {
+            name: sheetName,
+            type: 'sheet',
+            urlOrUri: sheetUrl,
+          };
+        }
+      } else if (activeTab === 'file' && pickedFiles.length > 0) {
         sourceMeta = {
-          name: sheetName,
-          type: 'sheet',
-          urlOrUri: sheetUrl,
+          name: pickedFiles.map((f) => f.name).join(', ') || 'Spreadsheet File',
+          type: 'file',
+          urlOrUri: pickedFiles[0]?.name || '',
         };
       }
-    } else if (activeTab === 'file' && pickedFiles.length > 0) {
-      sourceMeta = {
-        name: pickedFiles.map((f) => f.name).join(', ') || 'Spreadsheet File',
-        type: 'file',
-        urlOrUri: pickedFiles[0]?.name || '',
-      };
+
+      const addedCount = await addMultipleBirthdays(batchPayload, sourceMeta);
+
+      showAlert({
+        title: 'Import Successful',
+        message:
+          addedCount > 0
+            ? `Successfully added ${addedCount} ${targetCategory} birthdays into your reminder list.`
+            : 'Selected contacts are already in your reminder list (no duplicates created).',
+        icon: 'success',
+        type: 'dialog',
+        actions: [
+          {
+            text: 'Done',
+            style: 'primary',
+            onPress: handleClose,
+          },
+        ],
+      });
+    } finally {
+      setIsLoading(false);
     }
-
-    const addedCount = await addMultipleBirthdays(batchPayload, sourceMeta);
-    setIsLoading(false);
-
-    showAlert({
-      title: 'Import Successful',
-      message:
-        addedCount > 0
-          ? `Successfully added ${addedCount} ${targetCategory} birthdays into your reminder list.`
-          : 'Selected contacts are already in your reminder list (no duplicates created).',
-      icon: 'success',
-      type: 'dialog',
-      actions: [
-        {
-          text: 'Done',
-          style: 'primary',
-          onPress: handleClose,
-        },
-      ],
-    });
   };
 
   const cardBg = isDark ? '#1C1C1E' : '#FFFFFF';
@@ -956,7 +958,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ visible, onClose }) =>
                     value={csvText}
                     onChangeText={setCsvText}
                     placeholder={
-                      'Name, DateOfBirth, Class, Section, Session, RollNo, Phone, ParentPhone\nAarav Sharma, 12/09/2008, 10th, A, 2024-25, 12, 9876543210, 9812345678\nPriya Verma, 15/04/2009, 9th, B, 2024-25, 05, 9123456780, 9988776655'
+                      'Name, DateOfBirth, Class, Section, Session, RollNo, Phone, ParentPhone\nFull Name, DD/MM/YYYY, Class, Section, Session, Roll No, Phone, Parent Phone'
                     }
                     placeholderTextColor={colors.textMuted}
                     multiline
@@ -1418,12 +1420,19 @@ export const ImportModal: React.FC<ImportModalProps> = ({ visible, onClose }) =>
                   <TouchableOpacity
                     activeOpacity={0.8}
                     onPress={handleConfirmImport}
-                    style={[styles.confirmBtn, { backgroundColor: '#34C759' }]}
+                    style={[styles.confirmBtn, { backgroundColor: '#34C759', opacity: isLoading ? 0.85 : 1 }]}
                     disabled={isLoading}
+                    accessibilityState={{ busy: isLoading }}
                   >
-                    <Sparkles size={17} color="#FFFFFF" style={{ marginRight: 6 }} />
+                    {isLoading ? (
+                      <ActivityIndicator color="#FFFFFF" size="small" style={{ marginRight: 8 }} />
+                    ) : (
+                      <Sparkles size={17} color="#FFFFFF" style={{ marginRight: 6 }} />
+                    )}
                     <Text style={styles.confirmBtnText}>
-                      Import Selected ({selectedContactIds.size} Contacts)
+                      {isLoading
+                        ? 'Importing Contacts...'
+                        : `Import Selected (${selectedContactIds.size} Contacts)`}
                     </Text>
                   </TouchableOpacity>
                 )}
@@ -1461,7 +1470,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ visible, onClose }) =>
                 setEditingSourceModal((prev) => ({ ...prev, newName: text }))
               }
               autoFocus
-              placeholder="e.g. Class 10th Attendance"
+              placeholder="Enter source label"
               placeholderTextColor={colors.textMuted}
               style={[
                 styles.dialogInput,

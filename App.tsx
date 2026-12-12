@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -6,6 +6,8 @@ import {
   StyleSheet,
   Platform,
   LogBox,
+  AppState,
+  AppStateStatus,
 } from 'react-native';
 
 LogBox.ignoreLogs([
@@ -198,6 +200,8 @@ import { AIWishModal } from './src/components/AIWishModal';
 import { UpdateModal } from './src/components/UpdateModal';
 import { CalculatedBirthday, Birthday } from './src/types/birthday';
 import { AutoUpdateService, AppUpdateInfo } from './src/services/updater';
+import { NotificationService } from './src/services/notifications';
+import { registerBackgroundUpdateTask } from './src/services/backgroundUpdater';
 
 type Tab = 'home' | 'calendar' | 'people' | 'settings';
 
@@ -216,38 +220,90 @@ const MainApp: React.FC = () => {
   // Auto-Update states
   const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
+  const dismissedVersionRef = useRef<string | null>(null);
 
-  // Deep-link when user taps a system notification from lockscreen or notification tray
+  const handleOpenUpdateFromNotification = useCallback(async () => {
+    try {
+      const info = await AutoUpdateService.checkForUpdates(false);
+      if (!info.checkFailed && info.hasUpdate) {
+        setUpdateInfo(info);
+        setIsUpdateModalOpen(true);
+      }
+    } catch (e) {}
+  }, []);
+
+  // Deep-link when user taps a system notification (birthday reminder OR app update)
   React.useEffect(() => {
     if (Platform.OS === 'web') return;
 
-    const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
-      const bdayId = response.notification.request.content.data?.birthdayId;
+    const handleNotificationResponse = (response: Notifications.NotificationResponse | null) => {
+      if (!response) return;
+      const data = response.notification.request.content.data as Record<string, any> | undefined;
+      if (data?.type === 'app_update') {
+        handleOpenUpdateFromNotification();
+        return;
+      }
+      const bdayId = data?.birthdayId;
       if (bdayId) {
         const found = calculatedBirthdays.find((b) => b.id === bdayId);
         if (found) {
           setSelectedBirthday(found);
         }
       }
-    });
+    };
+
+    Notifications.getLastNotificationResponseAsync()
+      .then((lastResponse) => {
+        if (lastResponse) {
+          handleNotificationResponse(lastResponse);
+        }
+      })
+      .catch(() => {});
+
+    const subscription = Notifications.addNotificationResponseReceivedListener(handleNotificationResponse);
 
     return () => {
       subscription.remove();
     };
-  }, [calculatedBirthdays]);
+  }, [calculatedBirthdays, handleOpenUpdateFromNotification]);
 
   React.useEffect(() => {
-    // Check for updates quietly after app loads
-    const timer = setTimeout(async () => {
+    if (Platform.OS === 'web') return;
+    let mounted = true;
+
+    // Register periodic OS WorkManager background update check (checks every ~6h even when closed)
+    registerBackgroundUpdateTask().catch(() => {});
+
+    const runQuietUpdateCheck = async (showModalIfAvailable: boolean) => {
       try {
         const info = await AutoUpdateService.checkForUpdates();
-        if (info.hasUpdate) {
+        if (!mounted || info.checkFailed || !info.hasUpdate) return;
+
+        // Automatically dispatch OS system notification (deduplicated per version / 24h)
+        await NotificationService.notifyAppUpdateAvailable(info);
+
+        if (showModalIfAvailable && dismissedVersionRef.current !== info.latestVersion) {
           setUpdateInfo(info);
           setIsUpdateModalOpen(true);
         }
       } catch (e) {}
-    }, 2000);
-    return () => clearTimeout(timer);
+    };
+
+    const timer = setTimeout(() => {
+      runQuietUpdateCheck(true);
+    }, 1500);
+
+    const appStateSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      if (nextState === 'active') {
+        runQuietUpdateCheck(true);
+      }
+    });
+
+    return () => {
+      mounted = false;
+      clearTimeout(timer);
+      appStateSub.remove();
+    };
   }, []);
 
   const handleOpenAdd = () => {
@@ -492,7 +548,12 @@ const MainApp: React.FC = () => {
       <UpdateModal
         visible={isUpdateModalOpen}
         updateInfo={updateInfo}
-        onClose={() => setIsUpdateModalOpen(false)}
+        onClose={() => {
+          if (updateInfo?.latestVersion) {
+            dismissedVersionRef.current = updateInfo.latestVersion;
+          }
+          setIsUpdateModalOpen(false);
+        }}
       />
     </View>
   );

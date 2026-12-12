@@ -784,7 +784,7 @@ _Never miss a birthday, anniversary or special moment._`;
                     styles.senderInput,
                     { color: isDark ? '#FFFFFF' : '#000000' },
                   ]}
-                  placeholder="e.g. Harsh, Class Teacher, Rohit"
+                  placeholder="Enter your name or role"
                   placeholderTextColor={isDark ? '#71717A' : '#9CA3AF'}
                   value={customSender}
                   onChangeText={setCustomSender}

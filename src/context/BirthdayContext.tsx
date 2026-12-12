@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useMemo, useCallback } from 'react';
 import { useColorScheme } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Birthday, CalculatedBirthday, UserSettings, ThemePreference } from '../types/birthday';
 import { cache } from '../services/cache';
 import { NotificationService } from '../services/notifications';
@@ -41,6 +42,13 @@ interface BirthdayContextType {
 const STORAGE_KEY_BIRTHDAYS = '@birthdays_v1';
 const STORAGE_KEY_SETTINGS = '@settings_v1';
 const STORAGE_KEY_CUSTOM_CATEGORIES = '@custom_categories_v1';
+const STORAGE_KEY_SEED_CLEANUP = '@dinank_seed_cleanup_v1';
+
+const LEGACY_SEED_ID_PATTERN = /^seed-\d+$/;
+
+function isLegacySeedBirthday(b: Birthday): boolean {
+  return Boolean(b && typeof b.id === 'string' && LEGACY_SEED_ID_PATTERN.test(b.id));
+}
 
 const DEFAULT_SETTINGS: UserSettings = {
   theme: 'dark',
@@ -70,18 +78,45 @@ export const BirthdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       try {
         await NotificationService.init();
 
-        const [cachedBirthdays, cachedSettings, cachedSources, cachedCustomCats] = await Promise.all([
+        const [cachedBirthdays, cachedSettings, cachedSources, cachedCustomCats, seedCleanupDone] = await Promise.all([
           cache.hydrate<Birthday[]>(STORAGE_KEY_BIRTHDAYS, []),
           cache.hydrate<UserSettings>(STORAGE_KEY_SETTINGS, DEFAULT_SETTINGS),
           SourcesService.getSavedSources(),
           cache.hydrate<string[]>(STORAGE_KEY_CUSTOM_CATEGORIES, []),
+          AsyncStorage.getItem(STORAGE_KEY_SEED_CLEANUP).catch(() => null),
         ]);
 
-        const birthdaysList = Array.isArray(cachedBirthdays) ? cachedBirthdays : [];
+        let birthdaysList = Array.isArray(cachedBirthdays) ? cachedBirthdays : [];
+        let customCatsList = Array.isArray(cachedCustomCats) ? cachedCustomCats : [];
+
+        // One-time migration: purge leftover dummy seed contacts from legacy v2.0.x builds
+        if (!seedCleanupDone) {
+          const legacySeeds = birthdaysList.filter(isLegacySeedBirthday);
+          if (legacySeeds.length > 0) {
+            birthdaysList = birthdaysList.filter((b) => !isLegacySeedBirthday(b));
+            cache.set(STORAGE_KEY_BIRTHDAYS, birthdaysList, 0);
+            cache.flush(STORAGE_KEY_BIRTHDAYS).catch(() => {});
+
+            legacySeeds.forEach((seed) => {
+              NotificationService.cancelBirthdayReminders(seed).catch(() => {});
+            });
+
+            // Remove legacy 'love' category if it came exclusively from seed-3
+            const hasLoveRemaining = birthdaysList.some(
+              (b) => (b.relationship || '').toLowerCase().trim() === 'love'
+            );
+            if (!hasLoveRemaining && customCatsList.some((c) => c.toLowerCase().trim() === 'love')) {
+              customCatsList = customCatsList.filter((c) => c.toLowerCase().trim() !== 'love');
+              cache.set(STORAGE_KEY_CUSTOM_CATEGORIES, customCatsList, 0);
+              cache.flush(STORAGE_KEY_CUSTOM_CATEGORIES).catch(() => {});
+            }
+          }
+          AsyncStorage.setItem(STORAGE_KEY_SEED_CLEANUP, '1').catch(() => {});
+        }
 
         // Auto-discover any custom category present in stored contacts
         const standardCats = new Set(['student', 'family', 'friend', 'work', 'other']);
-        const mergedCustomCatsSet = new Set(cachedCustomCats || []);
+        const mergedCustomCatsSet = new Set(customCatsList);
         birthdaysList.forEach((b) => {
           if (b.relationship && !standardCats.has(b.relationship.toLowerCase().trim())) {
             mergedCustomCatsSet.add(b.relationship.trim());
@@ -100,7 +135,7 @@ export const BirthdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         // Schedule system notifications for all active birthdays in background
         NotificationService.scheduleAllBirthdayReminders(
           birthdaysList,
-          cachedSettings.defaultReminderTime || '06:00'
+          cachedSettings.defaultReminderTime || DEFAULT_SETTINGS.defaultReminderTime
         ).catch(() => { });
       } catch (err) {
         console.warn('[BirthdayContext] Load error:', err);
@@ -156,11 +191,14 @@ export const BirthdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       cache.set(STORAGE_KEY_BIRTHDAYS, updated);
 
       // Non-blocking background notification scheduling (instant UI save)
-      NotificationService.scheduleBirthdayReminders(newBirthday).catch(() => { });
+      NotificationService.scheduleBirthdayReminders(
+        newBirthday,
+        settings.defaultReminderTime || DEFAULT_SETTINGS.defaultReminderTime
+      ).catch(() => { });
 
       return newBirthday;
     },
-    [birthdays]
+    [birthdays, settings.defaultReminderTime]
   );
 
   const refreshSavedSources = useCallback(async () => {
@@ -219,12 +257,12 @@ export const BirthdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       // Schedule system notifications for all contacts in background
       NotificationService.scheduleAllBirthdayReminders(
         updated,
-        settings.defaultReminderTime || '06:00'
+        settings.defaultReminderTime || DEFAULT_SETTINGS.defaultReminderTime
       ).catch(() => { });
 
       return newBirthdays.length;
     },
-    [birthdays, refreshSavedSources]
+    [birthdays, refreshSavedSources, settings.defaultReminderTime]
   );
 
   const cleanDuplicateBirthdays = useCallback(async (): Promise<number> => {
@@ -290,9 +328,12 @@ export const BirthdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       cache.set(STORAGE_KEY_BIRTHDAYS, updated);
 
       // Non-blocking background notification re-scheduling
-      NotificationService.scheduleBirthdayReminders(patched).catch(() => { });
+      NotificationService.scheduleBirthdayReminders(
+        patched,
+        settings.defaultReminderTime || DEFAULT_SETTINGS.defaultReminderTime
+      ).catch(() => { });
     },
-    [birthdays]
+    [birthdays, settings.defaultReminderTime]
   );
 
   const deleteBirthday = useCallback(
@@ -385,7 +426,7 @@ export const BirthdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const refreshNotifications = useCallback(async (): Promise<void> => {
     await NotificationService.scheduleAllBirthdayReminders(
       birthdays,
-      settings.defaultReminderTime || '06:00'
+      settings.defaultReminderTime || DEFAULT_SETTINGS.defaultReminderTime
     );
   }, [birthdays, settings.defaultReminderTime]);
 

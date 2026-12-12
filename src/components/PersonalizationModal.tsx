@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { useBirthdays } from '../context/BirthdayContext';
+import { calculateBirthdayDetails } from '../services/birthdays';
 
 interface PersonalizationModalProps {
   visible: boolean;
@@ -103,7 +104,7 @@ export const PersonalizationModal: React.FC<PersonalizationModalProps> = ({
   visible,
   onClose,
 }) => {
-  const { colors, isDark, settings, updateSettings } = useBirthdays();
+  const { colors, isDark, settings, updateSettings, birthdays } = useBirthdays();
 
   const [activeTab, setActiveTab] = useState<'student' | 'parent'>('student');
   const [studentTemplate, setStudentTemplate] = useState(
@@ -224,17 +225,50 @@ export const PersonalizationModal: React.FC<PersonalizationModalProps> = ({
     setSelection({ start: resetText.length, end: resetText.length });
   };
 
-  // Live sample preview
+  // Live preview using actual saved contact data when available (never hardcoded dummy names)
   const livePreviewText = useMemo(() => {
     const raw = activeTab === 'student' ? studentTemplate : parentTemplate;
     const author = settings.senderName?.trim() || 'Well-wisher';
+
+    const matchedContact =
+      birthdays.find((b) =>
+        activeTab === 'student'
+          ? (b.relationship || '').toLowerCase() === 'student'
+          : (b.relationship || '').toLowerCase() === 'student' && Boolean(b.parentPhone)
+      ) || birthdays[0];
+
+    if (matchedContact) {
+      const details = calculateBirthdayDetails(matchedContact);
+      const classLabel =
+        [details.groupClass, details.section ? `Sec ${details.section}` : null]
+          .filter(Boolean)
+          .join(' - ') || 'Class';
+      return raw
+        .replace(/\{name\}/g, details.name)
+        .replace(/\{class\}/g, classLabel)
+        .replace(/\{age\}/g, details.nextAge > 0 ? String(details.nextAge) : '')
+        .replace(/\{session\}/g, details.session || '')
+        .replace(/\{sender_name\}/g, author);
+    }
+
     return raw
-      .replace(/\{name\}/g, 'Aarav Sharma')
-      .replace(/\{class\}/g, 'Class 10th-A')
-      .replace(/\{age\}/g, '16')
-      .replace(/\{session\}/g, '2024-25')
+      .replace(/\{name\}/g, '[Recipient Name]')
+      .replace(/\{class\}/g, '[Class / Section]')
+      .replace(/\{age\}/g, '[Age]')
+      .replace(/\{session\}/g, '[Session]')
       .replace(/\{sender_name\}/g, author);
-  }, [activeTab, studentTemplate, parentTemplate, settings.senderName]);
+  }, [activeTab, studentTemplate, parentTemplate, settings.senderName, birthdays]);
+
+  const previewTimeLabel = useMemo(() => {
+    const rawTime = settings.defaultReminderTime || '09:00';
+    const [hStr, mStr] = rawTime.split(':');
+    const h = parseInt(hStr, 10);
+    const m = parseInt(mStr, 10);
+    if (isNaN(h) || isNaN(m)) return '09:00 AM';
+    const period = h >= 12 ? 'PM' : 'AM';
+    const h12 = h % 12 === 0 ? 12 : h % 12;
+    return `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${period}`;
+  }, [settings.defaultReminderTime]);
 
   const currentPresets = activeTab === 'student' ? PRESETS_STUDENT : PRESETS_PARENT;
   const userPresets = (settings.savedGreetingPresets || []).filter(
@@ -522,7 +556,7 @@ export const PersonalizationModal: React.FC<PersonalizationModalProps> = ({
 
               <View style={styles.previewMetaRow}>
                 <Text style={[styles.previewMetaTime, { color: isDark ? '#8696A0' : '#667781' }]}>
-                  09:00 AM
+                  {previewTimeLabel}
                 </Text>
                 <CheckCheck size={14} color="#53BDEB" style={{ marginLeft: 4 }} />
               </View>

@@ -129,7 +129,7 @@ export const AddBirthdayModal: React.FC<AddBirthdayModalProps> = ({
     setNotifyOnDay(true);
     setNotifyDayBefore(true);
     setNotifyWeekBefore(false);
-    setReminderTime('09:00');
+    setReminderTime(settings.defaultReminderTime || '09:00');
   };
 
   const handleSave = async () => {
@@ -378,8 +378,9 @@ export const AddBirthdayModal: React.FC<AddBirthdayModalProps> = ({
                     placeholder="Student Phone / WhatsApp (optional)"
                     placeholderTextColor={colors.textSecondary}
                     value={phone}
-                    onChangeText={setPhone}
+                    onChangeText={(v) => setPhone(v.replace(/[^0-9+\-\s()]/g, '').slice(0, 20))}
                     keyboardType="phone-pad"
+                    maxLength={20}
                   />
                   <View style={[styles.divider, { backgroundColor: colors.surfaceBorder }]} />
                   <TextInput
@@ -387,8 +388,9 @@ export const AddBirthdayModal: React.FC<AddBirthdayModalProps> = ({
                     placeholder="Parent Phone / WhatsApp"
                     placeholderTextColor={colors.textSecondary}
                     value={parentPhone}
-                    onChangeText={setParentPhone}
+                    onChangeText={(v) => setParentPhone(v.replace(/[^0-9+\-\s()]/g, '').slice(0, 20))}
                     keyboardType="phone-pad"
+                    maxLength={20}
                   />
                   <View style={[styles.divider, { backgroundColor: colors.surfaceBorder }]} />
                   <TextInput
@@ -423,7 +425,7 @@ export const AddBirthdayModal: React.FC<AddBirthdayModalProps> = ({
                   <View style={[styles.divider, { backgroundColor: colors.surfaceBorder }]} />
                   <TextInput
                     style={[styles.textInput, { color: colors.textPrimary }]}
-                    placeholder="Academic Session (e.g. 2024-2025)"
+                    placeholder={`Academic Session (e.g. ${now.getFullYear()}-${now.getFullYear() + 1})`}
                     placeholderTextColor={colors.textSecondary}
                     value={session}
                     onChangeText={setSession}
@@ -431,7 +433,7 @@ export const AddBirthdayModal: React.FC<AddBirthdayModalProps> = ({
                   <View style={[styles.divider, { backgroundColor: colors.surfaceBorder }]} />
                   <TextInput
                     style={[styles.textInput, { color: colors.textPrimary }]}
-                    placeholder="Roll Number (e.g. 24)"
+                    placeholder="Roll Number"
                     placeholderTextColor={colors.textSecondary}
                     value={rollNo}
                     onChangeText={setRollNo}
@@ -455,8 +457,9 @@ export const AddBirthdayModal: React.FC<AddBirthdayModalProps> = ({
                     placeholder="Phone / WhatsApp"
                     placeholderTextColor={colors.textSecondary}
                     value={phone}
-                    onChangeText={setPhone}
+                    onChangeText={(v) => setPhone(v.replace(/[^0-9+\-\s()]/g, '').slice(0, 20))}
                     keyboardType="phone-pad"
+                    maxLength={20}
                   />
                   <View style={[styles.divider, { backgroundColor: colors.surfaceBorder }]} />
                   <TextInput

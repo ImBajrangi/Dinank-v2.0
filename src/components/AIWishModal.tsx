@@ -14,6 +14,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
+import * as Clipboard from 'expo-clipboard';
 import { Sparkles, Copy, Send, RefreshCw, Check, SlidersHorizontal, ChevronDown, ChevronUp } from 'lucide-react-native';
 import { CalculatedBirthday } from '../types/birthday';
 import { useBirthdays } from '../context/BirthdayContext';
@@ -142,10 +143,15 @@ export const AIWishModal: React.FC<AIWishModalProps> = ({
     setTimeout(() => setSavedPreset(false), 2500);
   };
 
-  const handleCopy = () => {
+  const handleCopy = async () => {
     if (!currentWish) return;
     try {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch (e) {}
+    try {
+      if (Clipboard && Clipboard.setStringAsync) {
+        await Clipboard.setStringAsync(currentWish);
+      }
     } catch (e) {}
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);

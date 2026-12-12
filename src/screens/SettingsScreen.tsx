@@ -9,7 +9,7 @@ import {
   Share,
   Platform,
   StatusBar,
-  Image,
+  ActivityIndicator,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
@@ -151,14 +151,27 @@ export const SettingsScreen: React.FC = () => {
   };
 
   const handleManualCheckUpdate = async () => {
+    if (checkingUpdate) return;
     try {
       Haptics.selectionAsync();
     } catch (e) {}
     setCheckingUpdate(true);
     try {
       const info = await AutoUpdateService.checkForUpdates(true);
-      setCheckingUpdate(false);
-      if (info.hasUpdate) {
+      if (info.checkFailed) {
+        showAlert({
+          type: 'dialog',
+          title: 'Update Check Failed',
+          message:
+            info.errorMessage ||
+            'Could not verify updates at this time. Please check your internet connection.',
+          icon: 'warning',
+          actions: [
+            { text: 'Retry', style: 'primary', onPress: handleManualCheckUpdate },
+            { text: 'Close', style: 'cancel' },
+          ],
+        });
+      } else if (info.hasUpdate) {
         setUpdateInfo(info);
         setIsUpdateModalOpen(true);
       } else {
@@ -171,14 +184,15 @@ export const SettingsScreen: React.FC = () => {
         });
       }
     } catch (err) {
-      setCheckingUpdate(false);
       showAlert({
         type: 'dialog',
-        title: 'Check Failed',
+        title: 'Update Check Failed',
         message: 'Could not verify updates at this time. Please check your internet connection.',
         icon: 'warning',
         actions: [{ text: 'OK', style: 'default' }],
       });
+    } finally {
+      setCheckingUpdate(false);
     }
   };
 
@@ -188,21 +202,32 @@ export const SettingsScreen: React.FC = () => {
   }, [birthdays]);
 
   const handleTestNotification = async () => {
+    if (testingNotif) return;
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     } catch (e) {}
     setTestingNotif(true);
-    const sent = await triggerSystemNotificationTest();
-    setTestingNotif(false);
-
-    if (sent) {
-      showAlert({
-        type: 'dialog',
-        title: 'System Notification Dispatched',
-        message: 'Direct local device reminder is operational in your notification tray.',
-        icon: 'success',
-        actions: [{ text: 'Great', style: 'primary' }],
-      });
+    try {
+      const sent = await triggerSystemNotificationTest();
+      if (sent) {
+        showAlert({
+          type: 'dialog',
+          title: 'System Notification Dispatched',
+          message: 'Direct local device reminder is operational in your notification tray.',
+          icon: 'success',
+          actions: [{ text: 'Great', style: 'primary' }],
+        });
+      } else {
+        showAlert({
+          type: 'dialog',
+          title: 'Permission Needed',
+          message: 'Please allow notification permissions in your device settings to receive reminders.',
+          icon: 'warning',
+          actions: [{ text: 'OK', style: 'primary' }],
+        });
+      }
+    } finally {
+      setTestingNotif(false);
     }
   };
 
@@ -455,18 +480,27 @@ export const SettingsScreen: React.FC = () => {
           <TouchableOpacity
             activeOpacity={0.65}
             onPress={handleTestNotification}
-            style={styles.cellRow}
+            style={[styles.cellRow, testingNotif && { opacity: 0.85 }]}
             disabled={testingNotif}
+            accessibilityState={{ busy: testingNotif }}
           >
             <View style={[styles.iconBox, { backgroundColor: '#FF3B30' }]}>
-              <Bell size={16} color="#FFFFFF" />
+              {testingNotif ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Bell size={16} color="#FFFFFF" />
+              )}
             </View>
             <View style={styles.cellContent}>
               <Text style={[styles.cellLabel, { color: colors.textPrimary }]}>
-                Send Test Notification
+                {testingNotif ? 'Sending Test Notification...' : 'Send Test Notification'}
               </Text>
             </View>
-            <ChevronRight size={16} color={colors.textMuted} />
+            {testingNotif ? (
+              <ActivityIndicator size="small" color={colors.accent} />
+            ) : (
+              <ChevronRight size={16} color={colors.textMuted} />
+            )}
           </TouchableOpacity>
 
           <View style={[styles.separator, { backgroundColor: colors.surfaceBorder }]} />
@@ -850,21 +884,30 @@ export const SettingsScreen: React.FC = () => {
           <TouchableOpacity
             activeOpacity={0.65}
             onPress={handleManualCheckUpdate}
-            style={styles.cellRow}
+            style={[styles.cellRow, checkingUpdate && { opacity: 0.85 }]}
             disabled={checkingUpdate}
+            accessibilityState={{ busy: checkingUpdate }}
           >
             <View style={[styles.iconBox, { backgroundColor: '#007AFF' }]}>
-              <ArrowUpCircle size={16} color="#FFFFFF" />
+              {checkingUpdate ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <ArrowUpCircle size={16} color="#FFFFFF" />
+              )}
             </View>
             <View style={styles.cellContent}>
               <Text style={[styles.cellLabel, { color: colors.textPrimary }]}>
-                {checkingUpdate ? 'Checking GitHub Releases...' : 'Check for Updates'}
+                {checkingUpdate ? 'Checking for Updates...' : 'Check for Updates'}
               </Text>
               <Text style={[styles.cellSubLabel, { color: colors.textSecondary }]}>
-                Current: v{CURRENT_APP_VERSION} (Direct In-App Updater)
+                Current: v{CURRENT_APP_VERSION} • Auto-check & system alerts active
               </Text>
             </View>
-            <ChevronRight size={16} color={colors.textMuted} />
+            {checkingUpdate ? (
+              <ActivityIndicator size="small" color={colors.accent} />
+            ) : (
+              <ChevronRight size={16} color={colors.textMuted} />
+            )}
           </TouchableOpacity>
         </View>
       </ScrollView>

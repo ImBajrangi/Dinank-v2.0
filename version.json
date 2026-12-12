@@ -1,0 +1,10 @@
+{
+  "version": "2.2.1",
+  "versionCode": 12,
+  "releaseTitle": "Dinank v2.2.1",
+  "releaseNotes": "\u2022 Automatic OS system notifications when a new Dinank update is available\n\u2022 Periodic background update checks via Android WorkManager (even when app is closed)\n\u2022 Tap update notification to jump straight into one-tap APK download & install\n\u2022 Removed all legacy dummy seed contacts and sample placeholders",
+  "apkUrl": "https://github.com/ImBajrangi/Dinank-v2.0/releases/download/v2.2.1/Dinank-v2.2.1.apk",
+  "apkSize": 38776273,
+  "htmlUrl": "https://github.com/ImBajrangi/Dinank-v2.0/releases/tag/v2.2.1",
+  "publishedAt": "2026-12-12T03:10:00Z"
+}

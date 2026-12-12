@@ -200,7 +200,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({ visible, onC
               <TextInput
                 value={senderName}
                 onChangeText={setSenderName}
-                placeholder="e.g. Prof. Haridas"
+                placeholder="Enter your name or role (e.g. Class Teacher)"
                 placeholderTextColor={colors.textSecondary}
                 style={[styles.textInput, { color: colors.textPrimary }, webNoOutline]}
                 autoCapitalize="words"

@@ -20,7 +20,6 @@ import {
   AlertCircle,
   ExternalLink,
   ShieldCheck,
-  ArrowUpCircle,
   X,
 } from 'lucide-react-native';
 import { useBirthdays } from '../context/BirthdayContext';
@@ -46,6 +45,9 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   const { colors, isDark } = useBirthdays();
 
   const [downloading, setDownloading] = useState(false);
+  const [launchingInstaller, setLaunchingInstaller] = useState(false);
+  const [openingBrowser, setOpeningBrowser] = useState(false);
+  const [downloadedApkUri, setDownloadedApkUri] = useState<string | null>(null);
   const [downloadProgress, setDownloadProgress] = useState<DownloadProgress>({
     percent: 0,
     downloadedMB: '0',
@@ -58,8 +60,9 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
 
   const panResponder = useRef(
     PanResponder.create({
-      onStartShouldSetPanResponder: () => !downloading,
-      onMoveShouldSetPanResponder: (_, gestureState) => !downloading && gestureState.dy > 5,
+      onStartShouldSetPanResponder: () => !downloading && !launchingInstaller,
+      onMoveShouldSetPanResponder: (_, gestureState) =>
+        !downloading && !launchingInstaller && gestureState.dy > 5,
       onPanResponderMove: (_, gestureState) => {
         if (gestureState.dy > 0) {
           panY.setValue(gestureState.dy);
@@ -86,11 +89,14 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
     if (visible) {
       panY.setValue(0);
       setDownloading(false);
+      setLaunchingInstaller(false);
+      setOpeningBrowser(false);
+      setDownloadedApkUri(null);
       setDownloadProgress({ percent: 0, downloadedMB: '0', totalMB: '0' });
       setDownloadError(null);
       setDownloadComplete(false);
     }
-  }, [visible]);
+  }, [visible, updateInfo?.latestVersion]);
 
   const handleClose = () => {
     if (downloading) {
@@ -101,7 +107,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   };
 
   const handleStartUpdate = async () => {
-    if (!updateInfo || !updateInfo.downloadUrl) return;
+    if (!updateInfo || !updateInfo.downloadUrl || downloading || launchingInstaller) return;
 
     try {
       Haptics.selectionAsync();
@@ -110,22 +116,41 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
     setDownloading(true);
     setDownloadError(null);
     setDownloadComplete(false);
+    setDownloadedApkUri(null);
+    setDownloadProgress({
+      percent: 0,
+      downloadedMB: '0.0',
+      totalMB: updateInfo.apkSize ? (updateInfo.apkSize / (1024 * 1024)).toFixed(1) : '...',
+    });
 
     try {
-      const success = await AutoUpdateService.downloadAndInstall(
+      const result = await AutoUpdateService.downloadAndInstall(
         updateInfo.downloadUrl,
         (progress) => {
           setDownloadProgress(progress);
+        },
+        {
+          isDirectApk: updateInfo.isDirectApk,
+          expectedSizeBytes: updateInfo.apkSize,
+          htmlUrl: updateInfo.htmlUrl,
         }
       );
 
-      if (success) {
+      if (result.localUri) {
+        setDownloadedApkUri(result.localUri);
+      }
+
+      if (result.status === 'launched') {
         setDownloadComplete(true);
         try {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         } catch (e) {}
+      } else if (result.status === 'browser_fallback') {
+        onClose();
+      } else if (result.status === 'canceled') {
+        setDownloadError(null);
       } else {
-        setDownloadError('Could not launch Android package installer.');
+        setDownloadError(result.errorMessage || 'Could not launch Android package installer.');
       }
     } catch (err: any) {
       setDownloadError(err?.message || 'Download failed.');
@@ -134,11 +159,49 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
     }
   };
 
+  const handleLaunchCachedInstaller = async () => {
+    if (!downloadedApkUri || launchingInstaller || downloading) return;
+
+    try {
+      Haptics.selectionAsync();
+    } catch (e) {}
+
+    setLaunchingInstaller(true);
+    setDownloadError(null);
+
+    try {
+      const outcome = await AutoUpdateService.launchInstaller(downloadedApkUri);
+      if (outcome.launched) {
+        setDownloadComplete(true);
+      } else {
+        setDownloadError(outcome.errorMessage || 'Could not launch Android package installer.');
+      }
+    } catch (err: any) {
+      setDownloadError(err?.message || 'Could not launch Android package installer.');
+    } finally {
+      setLaunchingInstaller(false);
+    }
+  };
+
+  const handleOpenInBrowser = async () => {
+    if (!updateInfo || openingBrowser) return;
+    setOpeningBrowser(true);
+    try {
+      Haptics.selectionAsync();
+    } catch (e) {}
+    try {
+      await AutoUpdateService.openReleasePage(updateInfo.htmlUrl || updateInfo.downloadUrl);
+    } finally {
+      setOpeningBrowser(false);
+    }
+  };
+
   if (!updateInfo) return null;
 
   const screenBg = isDark ? '#000000' : '#F2F2F7';
   const cardBg = isDark ? '#1C1C1E' : '#FFFFFF';
   const borderColor = isDark ? '#2C2C2E' : '#E5E5EA';
+  const isBusy = downloading || launchingInstaller;
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={handleClose}>
@@ -146,7 +209,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
         <TouchableOpacity
           style={StyleSheet.absoluteFill}
           activeOpacity={1}
-          onPress={downloading ? undefined : handleClose}
+          onPress={isBusy ? undefined : handleClose}
         />
         <Animated.View
           style={[
@@ -180,12 +243,12 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
               <TouchableOpacity
                 activeOpacity={0.7}
                 onPress={handleClose}
-                disabled={downloading}
+                disabled={isBusy}
                 style={[
                   styles.closeCircleBtn,
                   {
                     backgroundColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.06)',
-                    opacity: downloading ? 0.4 : 1,
+                    opacity: isBusy ? 0.4 : 1,
                   },
                 ]}
               >
@@ -198,6 +261,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
             style={styles.body}
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
+            nestedScrollEnabled={true}
           >
             {/* App Branding Card */}
             <View
@@ -263,7 +327,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
             <View
               style={[
                 styles.groupedCard,
-                { backgroundColor: cardBg, borderColor: borderColor, padding: 14 },
+                { backgroundColor: cardBg, borderColor: borderColor, padding: 12 },
               ]}
             >
               <View style={styles.releaseHeaderRow}>
@@ -347,14 +411,27 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
 
             {/* Actions */}
             <View style={styles.actionContainer}>
-              {!downloading && !downloadComplete && (
+              {!downloading && !downloadedApkUri && (
                 <TouchableOpacity
                   activeOpacity={0.8}
                   onPress={handleStartUpdate}
-                  style={[styles.mainButton, { backgroundColor: colors.accent }]}
+                  disabled={isBusy}
+                  accessibilityState={{ busy: downloading }}
+                  style={[
+                    styles.mainButton,
+                    { backgroundColor: colors.accent, opacity: isBusy ? 0.85 : 1 },
+                  ]}
                 >
-                  <Download size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
-                  <Text style={styles.mainButtonText}>Download & Install</Text>
+                  {updateInfo.isDirectApk && Platform.OS === 'android' ? (
+                    <Download size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+                  ) : (
+                    <ExternalLink size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+                  )}
+                  <Text style={styles.mainButtonText}>
+                    {updateInfo.isDirectApk && Platform.OS === 'android'
+                      ? 'Download & Install'
+                      : 'Open Release Page'}
+                  </Text>
                 </TouchableOpacity>
               )}
 
@@ -362,6 +439,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                 <TouchableOpacity
                   activeOpacity={0.7}
                   onPress={handleClose}
+                  accessibilityState={{ busy: true }}
                   style={[
                     styles.cancelButton,
                     {
@@ -369,20 +447,57 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                     },
                   ]}
                 >
+                  <ActivityIndicator size="small" color={colors.accent} style={{ marginRight: 8 }} />
                   <Text style={[styles.cancelButtonText, { color: colors.textPrimary }]}>
                     Cancel Download
                   </Text>
                 </TouchableOpacity>
               )}
 
-              {downloadComplete && (
+              {!downloading && downloadedApkUri && (
                 <TouchableOpacity
                   activeOpacity={0.8}
-                  onPress={handleStartUpdate}
-                  style={[styles.mainButton, { backgroundColor: '#34C759' }]}
+                  onPress={handleLaunchCachedInstaller}
+                  disabled={launchingInstaller}
+                  accessibilityState={{ busy: launchingInstaller }}
+                  style={[
+                    styles.mainButton,
+                    { backgroundColor: '#34C759', opacity: launchingInstaller ? 0.85 : 1 },
+                  ]}
                 >
-                  <CheckCircle2 size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
-                  <Text style={styles.mainButtonText}>Launch Installer</Text>
+                  {launchingInstaller ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" style={{ marginRight: 8 }} />
+                  ) : (
+                    <CheckCircle2 size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+                  )}
+                  <Text style={styles.mainButtonText}>
+                    {launchingInstaller ? 'Launching Installer...' : 'Launch Installer'}
+                  </Text>
+                </TouchableOpacity>
+              )}
+
+              {(downloadError || downloadComplete || downloadedApkUri || !updateInfo.isDirectApk) && (
+                <TouchableOpacity
+                  activeOpacity={0.75}
+                  onPress={handleOpenInBrowser}
+                  disabled={openingBrowser}
+                  accessibilityState={{ busy: openingBrowser }}
+                  style={[
+                    styles.secondaryButton,
+                    {
+                      backgroundColor: isDark ? '#2C2C2E' : '#E5E5EA',
+                      opacity: openingBrowser ? 0.8 : 1,
+                    },
+                  ]}
+                >
+                  {openingBrowser ? (
+                    <ActivityIndicator size="small" color={colors.accent} style={{ marginRight: 8 }} />
+                  ) : (
+                    <ExternalLink size={16} color={colors.accent} style={{ marginRight: 8 }} />
+                  )}
+                  <Text style={[styles.secondaryButtonText, { color: colors.textPrimary }]}>
+                    {openingBrowser ? 'Opening Browser...' : 'Open Release in Browser'}
+                  </Text>
                 </TouchableOpacity>
               )}
             </View>
@@ -402,8 +517,8 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
-    borderTopLeftRadius: 18,
-    borderTopRightRadius: 18,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
     height: '88%',
   },
   grabberWrapper: {
@@ -444,19 +559,17 @@ const styles = StyleSheet.create({
   },
   body: {
     flex: 1,
-    paddingHorizontal: 16,
-    paddingTop: 8,
   },
   scrollContent: {
     paddingHorizontal: 16,
-    paddingTop: 8,
+    paddingTop: 12,
     paddingBottom: 24,
   },
   heroCard: {
     alignItems: 'center',
     paddingVertical: 18,
     paddingHorizontal: 16,
-    borderRadius: 14,
+    borderRadius: 18,
     borderWidth: StyleSheet.hairlineWidth,
     marginTop: 4,
     marginBottom: 14,
@@ -504,7 +617,7 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   groupedCard: {
-    borderRadius: 12,
+    borderRadius: 20,
     borderWidth: StyleSheet.hairlineWidth,
     marginBottom: 14,
   },
@@ -527,7 +640,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     padding: 10,
-    borderRadius: 8,
+    borderRadius: 8, // Concentric: 20 (outer) - 12 (padding) = 8
     borderWidth: StyleSheet.hairlineWidth,
   },
   dataSafetyText: {
@@ -540,7 +653,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     padding: 12,
-    borderRadius: 10,
+    borderRadius: 12,
     borderWidth: 1,
     marginBottom: 14,
   },
@@ -551,7 +664,7 @@ const styles = StyleSheet.create({
   },
   progressCard: {
     padding: 14,
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
     marginBottom: 14,
   },
@@ -585,13 +698,14 @@ const styles = StyleSheet.create({
   },
   actionContainer: {
     marginTop: 4,
+    gap: 10,
   },
   mainButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 14,
-    borderRadius: 12,
+    borderRadius: 14,
     ...Platform.select({
       web: { boxShadow: '0 2px 8px rgba(0,0,0,0.15)' },
       default: { elevation: 3 },
@@ -604,12 +718,24 @@ const styles = StyleSheet.create({
     letterSpacing: -0.2,
   },
   cancelButton: {
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 13,
-    borderRadius: 12,
+    borderRadius: 14,
   },
   cancelButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  secondaryButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 13,
+    borderRadius: 14,
+  },
+  secondaryButtonText: {
     fontSize: 15,
     fontWeight: '600',
   },
