@@ -83,7 +83,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ visible, onClose }) => {
     try {
       Haptics.selectionAsync();
     } catch (e) { }
-    Linking.openURL('mailto:vrinda.connect.us@gmail.com?subject=Dinank%20App%20Inquiry');
+    Linking.openURL('mailto:connect@vrindopnishad.in?subject=Dinank%20App%20Inquiry');
   };
 
   const handleShareApp = async () => {
@@ -285,7 +285,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ visible, onClose }) => {
                     Email Inquiries
                   </Text>
                   <Text style={[styles.actionDesc, { color: colors.textSecondary }]}>
-                    vrinda.connect.us@gmail.com
+                    connect@vrindopnishad.in
                   </Text>
                 </View>
                 <ExternalLink size={15} color={colors.textMuted} />
